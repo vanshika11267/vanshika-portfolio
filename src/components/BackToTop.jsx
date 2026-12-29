@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { ArrowUp } from 'lucide-react'
 
-export function BackToTop() {
+export function BackToTop({ hidden = false }) {
   const [visible, setVisible] = useState(false)
 
   useEffect(() => {
@@ -21,7 +21,7 @@ export function BackToTop() {
 
   return (
     <AnimatePresence>
-      {visible && (
+      {visible && !hidden && (
         <motion.button
           type="button"
           onClick={scrollToTop}
@@ -33,9 +33,9 @@ export function BackToTop() {
           whileHover={{ y: -3, scale: 1.06 }}
           whileTap={{ scale: 0.94 }}
           transition={{ duration: 0.22 }}
-          className="fixed bottom-6 right-6 z-40 flex h-12 w-12 items-center justify-center rounded-full bg-primary text-white shadow-lg shadow-blue-300/60 ring-2 ring-white/80 transition-colors hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-400/60 dark:bg-blue-600 dark:shadow-blue-950/70 dark:ring-slate-900 dark:hover:bg-blue-500"
+          className="fixed bottom-[5.75rem] right-[1.875rem] z-40 flex h-11 w-11 items-center justify-center rounded-full bg-primary text-white shadow-lg shadow-blue-300/60 ring-2 ring-white/80 transition-colors hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-400/60 dark:bg-blue-600 dark:shadow-blue-950/70 dark:ring-slate-900 dark:hover:bg-blue-500"
         >
-          <ArrowUp size={20} strokeWidth={2.5} />
+          <ArrowUp size={18} strokeWidth={2.5} />
         </motion.button>
       )}
     </AnimatePresence>

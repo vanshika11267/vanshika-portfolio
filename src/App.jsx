@@ -22,6 +22,7 @@ import {
 import { Navbar } from './components/Navbar'
 import { BackToTop } from './components/BackToTop'
 import { ContactForm } from './components/ContactForm'
+import { PortfolioAssistant } from './components/PortfolioAssistant'
 import { Reveal, SectionHeading } from './components/Reveal'
 import { fadeUp, staggerContainer } from './utils/animations'
 import {
@@ -89,6 +90,7 @@ function App() {
   const [activeRole, setActiveRole] = useState(0)
   const [copiedEmail, setCopiedEmail] = useState(false)
   const [resumeNotice, setResumeNotice] = useState('')
+  const [assistantOpen, setAssistantOpen] = useState(false)
 
   useEffect(() => {
     const root = document.documentElement
@@ -948,7 +950,10 @@ function App() {
         </footer>
 
         {/* FLOATING BACK TO TOP */}
-        <BackToTop />
+        <BackToTop hidden={assistantOpen} />
+
+        {/* FLOATING AI PORTFOLIO ASSISTANT */}
+        <PortfolioAssistant onOpenChange={setAssistantOpen} />
       </div>
     </MotionConfig>
   )
