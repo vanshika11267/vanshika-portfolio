@@ -22,6 +22,12 @@ import {
   roles,
   skillCategories,
 } from '../data/portfolioData'
+import {
+  trackAssistantMessage,
+  trackAssistantOpen,
+  trackAssistantReset,
+  trackAssistantVoice,
+} from '../utils/analytics'
 
 const QUICK_SUGGESTIONS = [
   'Tell me about Vanshika',
@@ -471,6 +477,7 @@ export function PortfolioAssistant({ onOpenChange }) {
   const baseInputRef = useRef('')
   const intentionalStopRef = useRef(false)
   const utteranceRef = useRef(null)
+  const usedVoiceForDraftRef = useRef(false)
 
   const isSpeechRecognitionAvailable = Boolean(getSpeechRecognitionConstructor())
   const isSynthesisAvailable = isSpeechSynthesisSupported()
@@ -518,7 +525,9 @@ export function PortfolioAssistant({ onOpenChange }) {
   const updateOpen = useCallback(
     (next) => {
       setIsOpen(next)
-      if (!next) {
+      if (next) {
+        trackAssistantOpen()
+      } else {
         cleanupVoice()
         setVoiceError('')
       }
@@ -570,7 +579,7 @@ export function PortfolioAssistant({ onOpenChange }) {
   }, [isOpen])
 
   const sendMessage = useCallback(
-    (text) => {
+    (text, source = 'text') => {
       const cleaned = text.trim()
       if (!cleaned) return
 
@@ -578,6 +587,10 @@ export function PortfolioAssistant({ onOpenChange }) {
         stopListening()
       }
       setVoiceError('')
+      trackAssistantMessage(
+        source === 'text' && usedVoiceForDraftRef.current ? 'voice' : source
+      )
+      usedVoiceForDraftRef.current = false
 
       if (replyTimerRef.current) {
         clearTimeout(replyTimerRef.current)
@@ -617,6 +630,7 @@ export function PortfolioAssistant({ onOpenChange }) {
   const handleToggleListening = useCallback(() => {
     if (voiceState === 'starting' || voiceState === 'listening') {
       stopListening()
+      trackAssistantVoice('listen_stop')
       inputRef.current?.focus()
       return
     }
@@ -652,6 +666,7 @@ export function PortfolioAssistant({ onOpenChange }) {
     recognition.onstart = () => {
       if (recognitionRef.current === recognition) {
         setVoiceState('listening')
+        trackAssistantVoice('listen_start')
       }
     }
 
@@ -666,6 +681,9 @@ export function PortfolioAssistant({ onOpenChange }) {
       const combined = baseInputRef.current
         ? `${baseInputRef.current} ${transcript.trim()}`
         : transcript.trim()
+      if (transcript.trim()) {
+        usedVoiceForDraftRef.current = true
+      }
       setInputValue(combined.slice(0, 300))
     }
 
@@ -730,6 +748,7 @@ export function PortfolioAssistant({ onOpenChange }) {
 
       if (speakingMessageId === message.id) {
         stopSpeaking()
+        trackAssistantVoice('speak_stop')
         return
       }
 
@@ -774,6 +793,7 @@ export function PortfolioAssistant({ onOpenChange }) {
 
       utteranceRef.current = utterance
       setSpeakingMessageId(message.id)
+      trackAssistantVoice('speak_start')
 
       try {
         window.speechSynthesis.speak(utterance)
@@ -797,9 +817,11 @@ export function PortfolioAssistant({ onOpenChange }) {
     }
     cleanupVoice()
     setVoiceError('')
+    usedVoiceForDraftRef.current = false
     setIsTyping(false)
     setInputValue('')
     setMessages([INITIAL_MESSAGE])
+    trackAssistantReset()
     inputRef.current?.focus()
   }
 
@@ -1063,7 +1085,7 @@ export function PortfolioAssistant({ onOpenChange }) {
                       <button
                         key={suggestion}
                         type="button"
-                        onClick={() => sendMessage(suggestion)}
+                        onClick={() => sendMessage(suggestion, 'suggestion')}
                         className="rounded-full border border-blue-200/90 bg-blue-50/70 px-3 py-1.5 text-left text-xs font-semibold text-primary transition hover:border-primary hover:bg-primary hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 dark:border-blue-900/70 dark:bg-blue-950/50 dark:text-blue-300 dark:hover:border-blue-500 dark:hover:bg-blue-600 dark:hover:text-white"
                       >
                         {suggestion}
@@ -1083,7 +1105,7 @@ export function PortfolioAssistant({ onOpenChange }) {
                   <button
                     key={suggestion}
                     type="button"
-                    onClick={() => sendMessage(suggestion)}
+                    onClick={() => sendMessage(suggestion, 'suggestion')}
                     className="shrink-0 rounded-full border border-blue-200/80 bg-white px-2.5 py-1 text-[11px] font-semibold text-primary transition hover:border-primary hover:bg-primary hover:text-white dark:border-slate-700 dark:bg-slate-800 dark:text-blue-300 dark:hover:border-blue-500 dark:hover:bg-blue-600 dark:hover:text-white"
                   >
                     {suggestion}
@@ -1189,7 +1211,9 @@ export function PortfolioAssistant({ onOpenChange }) {
                 type="text"
                 value={inputValue}
                 onChange={(event) => {
-                  setInputValue(event.target.value)
+                  const next = event.target.value
+                  setInputValue(next)
+                  if (!next.trim()) usedVoiceForDraftRef.current = false
                   if (voiceError) setVoiceError('')
                 }}
                 placeholder={

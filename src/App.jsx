@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Analytics } from '@vercel/analytics/react'
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion'
 import {
   AlertCircle,
@@ -25,6 +26,11 @@ import { ContactForm } from './components/ContactForm'
 import { PortfolioAssistant } from './components/PortfolioAssistant'
 import { Reveal, SectionHeading } from './components/Reveal'
 import { fadeUp, staggerContainer } from './utils/animations'
+import {
+  trackProjectLinkClick,
+  trackResumeDownload,
+  trackSectionView,
+} from './utils/analytics'
 import {
   certifications,
   navLinks,
@@ -120,6 +126,31 @@ function App() {
     return () => clearTimeout(timer)
   }, [resumeNotice])
 
+  // Track popular portfolio sections once per visit (privacy-friendly, no PII)
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('IntersectionObserver' in window)) {
+      return undefined
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting && entry.target.id) {
+            trackSectionView(entry.target.id)
+          }
+        })
+      },
+      { threshold: 0.35 }
+    )
+
+    navLinks.forEach(({ id }) => {
+      const section = document.getElementById(id)
+      if (section) observer.observe(section)
+    })
+
+    return () => observer.disconnect()
+  }, [])
+
   const handleToggleTheme = () => setIsDark((dark) => !dark)
 
   const handleCopyEmail = async () => {
@@ -132,7 +163,7 @@ function App() {
     }
   }
 
-  const handleResumeDownload = async (event) => {
+  const handleResumeDownload = async (event, location = 'unknown') => {
     event.preventDefault()
     setResumeNotice('')
 
@@ -153,6 +184,7 @@ function App() {
       document.body.appendChild(link)
       link.click()
       document.body.removeChild(link)
+      trackResumeDownload(location)
     } catch {
       setResumeNotice(
         'Could not access /resume.pdf right now. Please ensure the file exists at public/resume.pdf.'
@@ -268,7 +300,7 @@ function App() {
                   <motion.a
                     href={profile.resumePath}
                     download={profile.resumeFileName}
-                    onClick={handleResumeDownload}
+                    onClick={(event) => handleResumeDownload(event, 'hero')}
                     whileHover={{ y: -3, scale: 1.02 }}
                     whileTap={{ scale: 0.98 }}
                     className="inline-flex items-center gap-2 rounded-full border-2 border-primary bg-white px-7 py-3.5 text-sm font-semibold text-primary shadow-sm transition hover:bg-primary hover:text-white dark:border-blue-500 dark:bg-slate-900/70 dark:text-blue-400 dark:hover:bg-blue-600 dark:hover:text-white sm:text-base"
@@ -425,7 +457,7 @@ function App() {
                       <motion.a
                         href={profile.resumePath}
                         download={profile.resumeFileName}
-                        onClick={handleResumeDownload}
+                        onClick={(event) => handleResumeDownload(event, 'about')}
                         whileHover={{ y: -2, scale: 1.02 }}
                         whileTap={{ scale: 0.98 }}
                         className="inline-flex items-center gap-2 rounded-full bg-primary px-6 py-3 text-sm font-semibold text-white shadow-md shadow-blue-200 transition hover:bg-blue-700 dark:bg-blue-600 dark:shadow-blue-950/60 dark:hover:bg-blue-500"
@@ -657,6 +689,9 @@ function App() {
                               href={project.github}
                               target="_blank"
                               rel="noreferrer"
+                              onClick={() =>
+                                trackProjectLinkClick(project.title, 'github')
+                              }
                               className="inline-flex items-center gap-2 rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500"
                             >
                               <GitHubIcon className="h-4 w-4" />
@@ -678,6 +713,9 @@ function App() {
                               href={project.liveDemo}
                               target="_blank"
                               rel="noreferrer"
+                              onClick={() =>
+                                trackProjectLinkClick(project.title, 'live_demo')
+                              }
                               className="inline-flex items-center gap-2 rounded-full border border-primary px-5 py-2.5 text-sm font-semibold text-primary transition hover:bg-primary hover:text-white dark:border-blue-500 dark:text-blue-400 dark:hover:bg-blue-600 dark:hover:text-white"
                             >
                               Live Demo
@@ -954,6 +992,17 @@ function App() {
 
         {/* FLOATING AI PORTFOLIO ASSISTANT */}
         <PortfolioAssistant onOpenChange={setAssistantOpen} />
+
+        {/* VERCEL WEB ANALYTICS (privacy-friendly, respects Do Not Track) */}
+        <Analytics
+          beforeSend={(event) => {
+            const dnt =
+              navigator.doNotTrack ||
+              window.doNotTrack ||
+              navigator.msDoNotTrack
+            return dnt === '1' || dnt === 'yes' ? null : event
+          }}
+        />
       </div>
     </MotionConfig>
   )

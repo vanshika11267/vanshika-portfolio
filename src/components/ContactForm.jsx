@@ -10,6 +10,7 @@ import {
   Send,
 } from 'lucide-react'
 import { profile } from '../data/portfolioData'
+import { trackContactFormSubmit } from '../utils/analytics'
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -178,6 +179,7 @@ export function ContactForm() {
     }
 
     if (!isEmailJSConfigured) {
+      trackContactFormSubmit('unconfigured')
       setStatus({
         type: 'unconfigured',
         message:
@@ -226,12 +228,14 @@ export function ContactForm() {
       setErrors({})
       setTouched({})
       setCooldownSeconds(15)
+      trackContactFormSubmit('success')
       setStatus({
         type: 'success',
         message:
           'Message sent successfully! Thank you for reaching out — I will get back to you soon.',
       })
     } catch (error) {
+      trackContactFormSubmit('error')
       const detail =
         typeof error?.text === 'string' && error.text.trim()
           ? ` (${error.text.trim()})`
@@ -460,6 +464,7 @@ export function ContactForm() {
                   Object.keys(errors).length === 0 && (
                     <a
                       href={buildMailtoHref()}
+                      onClick={() => trackContactFormSubmit('mailto_fallback')}
                       className="mt-3 inline-flex items-center gap-2 rounded-full bg-primary px-4 py-2 text-xs font-semibold text-white transition hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500"
                     >
                       Open in Email App
