@@ -2,9 +2,73 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>vanshika-portfolio</title>
+
+    <!-- Primary SEO Meta Tags -->
+    <title>Vanshika Raj | Software Developer &amp; CSE Student Portfolio</title>
+    <meta
+      name="description"
+      content="Portfolio of Vanshika Raj, a B.Tech Computer Science Engineering student and aspiring software developer specializing in React.js, Java, Node.js, and modern web development."
+    />
+    <meta
+      name="keywords"
+      content="Vanshika Raj, Software Developer, React.js Developer, Java Programmer, Frontend Developer, Computer Science Portfolio, Web Development, Bhopal"
+    />
+    <meta name="author" content="Vanshika Raj" />
+    <meta name="robots" content="index, follow" />
+    <meta name="theme-color" content="#2563EB" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#020617" media="(prefers-color-scheme: dark)" />
+
+    <!-- Open Graph / Social Preview Meta Tags -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Vanshika Raj Portfolio" />
+    <meta property="og:locale" content="en_IN" />
+    <meta
+      property="og:title"
+      content="Vanshika Raj | Software Developer &amp; CSE Student Portfolio"
+    />
+    <meta
+      property="og:description"
+      content="Explore projects, technical skills, and Oracle certifications of Vanshika Raj — B.Tech CSE student and aspiring software developer."
+    />
+
+    <!-- Twitter Card Meta Tags -->
+    <meta name="twitter:card" content="summary" />
+    <meta
+      name="twitter:title"
+      content="Vanshika Raj | Software Developer Portfolio"
+    />
+    <meta
+      name="twitter:description"
+      content="Explore projects, skills, and Oracle certifications of Vanshika Raj — aspiring software developer."
+    />
+
+    <!-- Favicon -->
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/favicon.svg" />
+
+    <!-- Google Fonts Preconnect -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- Apply saved theme before first paint to prevent flash -->
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('theme');
+          var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+          if (saved === 'dark' || (!saved && prefersDark)) {
+            document.documentElement.classList.add('dark');
+          } else {
+            document.documentElement.classList.remove('dark');
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
