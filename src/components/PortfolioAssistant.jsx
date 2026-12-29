@@ -1,12 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
+  AlertCircle,
   Bot,
   ExternalLink,
+  Loader2,
+  Mic,
+  MicOff,
   RotateCcw,
   Send,
   Sparkles,
+  Square,
   User,
+  Volume2,
   X,
 } from 'lucide-react'
 import {
@@ -411,26 +417,116 @@ function createAssistantReply(rawInput) {
   }
 }
 
+function getSpeechRecognitionConstructor() {
+  if (typeof window === 'undefined') return null
+  return window.SpeechRecognition || window.webkitSpeechRecognition || null
+}
+
+function isSpeechSynthesisSupported() {
+  return (
+    typeof window !== 'undefined' &&
+    'speechSynthesis' in window &&
+    typeof window.SpeechSynthesisUtterance !== 'undefined'
+  )
+}
+
+function buildSpokenText(message) {
+  const parts = [message.text]
+  if (message.bullets?.length > 0) {
+    const cleanedBullets = message.bullets.map((bullet) =>
+      bullet.replace(/https?:\/\/\S+/g, 'available via link').trim()
+    )
+    parts.push(...cleanedBullets)
+  }
+  return parts.join('. ')
+}
+
+function pickEnglishVoice(voices) {
+  if (!Array.isArray(voices) || voices.length === 0) return null
+  return (
+    voices.find((v) => v.lang?.toLowerCase() === 'en-in') ||
+    voices.find((v) => v.lang?.toLowerCase() === 'en-us' && /natural|google|samantha|aria/i.test(v.name)) ||
+    voices.find((v) => v.lang?.toLowerCase().startsWith('en-')) ||
+    null
+  )
+}
+
 export function PortfolioAssistant({ onOpenChange }) {
   const [isOpen, setIsOpen] = useState(false)
   const [messages, setMessages] = useState([INITIAL_MESSAGE])
   const [inputValue, setInputValue] = useState('')
   const [isTyping, setIsTyping] = useState(false)
 
+  // Voice input & playback states
+  const [voiceState, setVoiceState] = useState('idle') // 'idle' | 'starting' | 'listening'
+  const [voiceError, setVoiceError] = useState('')
+  const [speakingMessageId, setSpeakingMessageId] = useState(null)
+
   const messagesEndRef = useRef(null)
   const inputRef = useRef(null)
   const launcherRef = useRef(null)
   const replyTimerRef = useRef(null)
   const messageCounterRef = useRef(1)
+  const recognitionRef = useRef(null)
+  const baseInputRef = useRef('')
+  const intentionalStopRef = useRef(false)
+  const utteranceRef = useRef(null)
+
+  const isSpeechRecognitionAvailable = Boolean(getSpeechRecognitionConstructor())
+  const isSynthesisAvailable = isSpeechSynthesisSupported()
+
+  const stopSpeaking = useCallback(() => {
+    if (isSpeechSynthesisSupported()) {
+      window.speechSynthesis.cancel()
+    }
+    utteranceRef.current = null
+    setSpeakingMessageId(null)
+  }, [])
+
+  const stopListening = useCallback(() => {
+    const recognition = recognitionRef.current
+    if (recognition) {
+      intentionalStopRef.current = true
+      try {
+        recognition.stop()
+      } catch {
+        // Ignore stop calls when recognition is already stopping/stopped
+      }
+    }
+    setVoiceState('idle')
+  }, [])
+
+  const cleanupVoice = useCallback(() => {
+    const recognition = recognitionRef.current
+    if (recognition) {
+      intentionalStopRef.current = true
+      recognition.onstart = null
+      recognition.onresult = null
+      recognition.onerror = null
+      recognition.onend = null
+      try {
+        recognition.abort()
+      } catch {
+        // Ignore abort errors during teardown
+      }
+      recognitionRef.current = null
+    }
+    setVoiceState('idle')
+    stopSpeaking()
+  }, [stopSpeaking])
 
   const updateOpen = useCallback(
     (next) => {
       setIsOpen(next)
+      if (!next) {
+        cleanupVoice()
+        setVoiceError('')
+      }
       if (typeof onOpenChange === 'function') {
         onOpenChange(next)
       }
     },
-    [onOpenChange]
+    [cleanupVoice, onOpenChange]
   )
 
   useEffect(() => {
@@ -438,8 +534,9 @@ export function PortfolioAssistant({ onOpenChange }) {
       if (replyTimerRef.current) {
         clearTimeout(replyTimerRef.current)
       }
+      cleanupVoice()
     }
-  }, [])
+  }, [cleanupVoice])
 
   useEffect(() => {
     if (isOpen) {
@@ -477,6 +574,11 @@ export function PortfolioAssistant({ onOpenChange }) {
       const cleaned = text.trim()
       if (!cleaned) return
 
+      if (voiceState !== 'idle') {
+        stopListening()
+      }
+      setVoiceError('')
+
       if (replyTimerRef.current) {
         clearTimeout(replyTimerRef.current)
       }
@@ -509,7 +611,179 @@ export function PortfolioAssistant({ onOpenChange }) {
         setIsTyping(false)
       }, delay)
     },
-    []
+    [stopListening, voiceState]
+  )
+
+  const handleToggleListening = useCallback(() => {
+    if (voiceState === 'starting' || voiceState === 'listening') {
+      stopListening()
+      inputRef.current?.focus()
+      return
+    }
+
+    const SpeechRecognition = getSpeechRecognitionConstructor()
+    if (!SpeechRecognition) {
+      setVoiceError(
+        'Voice input is not supported in this browser. Try Chrome, Edge, or Safari, or type your question.'
+      )
+      return
+    }
+
+    // Prevent starting multiple concurrent recognition sessions
+    if (recognitionRef.current) {
+      return
+    }
+
+    // Stop any active speech playback before recording
+    stopSpeaking()
+    setVoiceError('')
+    intentionalStopRef.current = false
+    baseInputRef.current = inputValue.trim()
+
+    const recognition = new SpeechRecognition()
+    recognition.lang = 'en-US'
+    recognition.interimResults = true
+    recognition.continuous = false
+    recognition.maxAlternatives = 1
+
+    recognitionRef.current = recognition
+    setVoiceState('starting')
+
+    recognition.onstart = () => {
+      if (recognitionRef.current === recognition) {
+        setVoiceState('listening')
+      }
+    }
+
+    recognition.onresult = (event) => {
+      if (recognitionRef.current !== recognition) return
+
+      let transcript = ''
+      for (let i = 0; i < event.results.length; i += 1) {
+        transcript += event.results[i][0]?.transcript || ''
+      }
+
+      const combined = baseInputRef.current
+        ? `${baseInputRef.current} ${transcript.trim()}`
+        : transcript.trim()
+      setInputValue(combined.slice(0, 300))
+    }
+
+    recognition.onerror = (event) => {
+      if (intentionalStopRef.current && event.error === 'aborted') {
+        return
+      }
+
+      const errorMessages = {
+        'not-allowed':
+          'Microphone permission was denied. Please allow microphone access in your browser settings.',
+        'service-not-allowed':
+          'Voice recognition service is blocked by your browser settings.',
+        'no-speech':
+          'No speech was detected. Tap the microphone and try speaking again.',
+        'audio-capture':
+          'No microphone was found. Please check your audio device and try again.',
+        network:
+          'Voice recognition had a network error. Please try again or type your message.',
+      }
+
+      if (event.error !== 'aborted') {
+        setVoiceError(
+          errorMessages[event.error] ||
+            'Could not recognize your voice. Please try again or type your message.'
+        )
+      }
+    }
+
+    recognition.onend = () => {
+      if (recognitionRef.current === recognition) {
+        recognition.onstart = null
+        recognition.onresult = null
+        recognition.onerror = null
+        recognition.onend = null
+        recognitionRef.current = null
+      }
+      setVoiceState('idle')
+      intentionalStopRef.current = false
+      inputRef.current?.focus()
+    }
+
+    try {
+      recognition.start()
+    } catch {
+      recognitionRef.current = null
+      setVoiceState('idle')
+      setVoiceError(
+        'Could not start voice recognition right now. Please try again or type your message.'
+      )
+    }
+  }, [inputValue, stopListening, stopSpeaking, voiceState])
+
+  const handleToggleSpeak = useCallback(
+    (message) => {
+      if (!isSpeechSynthesisSupported()) {
+        setVoiceError(
+          'Voice playback is not supported in this browser. You can still read all responses here.'
+        )
+        return
+      }
+
+      if (speakingMessageId === message.id) {
+        stopSpeaking()
+        return
+      }
+
+      // Stop active mic so it does not capture spoken output
+      if (voiceState !== 'idle') {
+        stopListening()
+      }
+
+      setVoiceError('')
+      window.speechSynthesis.cancel()
+
+      const utterance = new window.SpeechSynthesisUtterance(
+        buildSpokenText(message)
+      )
+      utterance.lang = 'en-US'
+      utterance.rate = 1
+      utterance.pitch = 1
+
+      const preferredVoice = pickEnglishVoice(
+        window.speechSynthesis.getVoices()
+      )
+      if (preferredVoice) {
+        utterance.voice = preferredVoice
+      }
+
+      utterance.onend = () => {
+        if (utteranceRef.current === utterance) {
+          utteranceRef.current = null
+          setSpeakingMessageId(null)
+        }
+      }
+
+      utterance.onerror = (event) => {
+        if (utteranceRef.current === utterance) {
+          utteranceRef.current = null
+          setSpeakingMessageId(null)
+        }
+        if (event.error !== 'canceled' && event.error !== 'interrupted') {
+          setVoiceError('Unable to play voice response in this browser.')
+        }
+      }
+
+      utteranceRef.current = utterance
+      setSpeakingMessageId(message.id)
+
+      try {
+        window.speechSynthesis.speak(utterance)
+      } catch {
+        utteranceRef.current = null
+        setSpeakingMessageId(null)
+        setVoiceError('Unable to play voice response right now.')
+      }
+    },
+    [speakingMessageId, stopListening, stopSpeaking, voiceState]
   )
 
   const handleSubmit = (event) => {
@@ -521,6 +795,8 @@ export function PortfolioAssistant({ onOpenChange }) {
     if (replyTimerRef.current) {
       clearTimeout(replyTimerRef.current)
     }
+    cleanupVoice()
+    setVoiceError('')
     setIsTyping(false)
     setInputValue('')
     setMessages([INITIAL_MESSAGE])
@@ -567,7 +843,11 @@ export function PortfolioAssistant({ onOpenChange }) {
                   </h2>
                   <p className="mt-0.5 flex items-center gap-1.5 text-[11px] font-medium text-blue-100">
                     <span className="h-2 w-2 rounded-full bg-emerald-300 shadow-[0_0_8px_rgba(110,231,183,0.85)]" />
-                    Portfolio Assistant · Offline Mode
+                    {speakingMessageId
+                      ? 'Speaking response...'
+                      : voiceState === 'listening'
+                        ? 'Listening to your voice...'
+                        : 'Portfolio Assistant · Local + Voice'}
                   </p>
                 </div>
               </div>
@@ -606,6 +886,7 @@ export function PortfolioAssistant({ onOpenChange }) {
             >
               {messages.map((message) => {
                 const isUser = message.sender === 'user'
+                const isSpeaking = speakingMessageId === message.id
                 return (
                   <motion.div
                     key={message.id}
@@ -662,6 +943,68 @@ export function PortfolioAssistant({ onOpenChange }) {
                               {link.external && <ExternalLink size={10} />}
                             </a>
                           ))}
+                        </div>
+                      )}
+
+                      {/* Voice Playback Control on Assistant Messages */}
+                      {!isUser && (
+                        <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-blue-100/80 pt-2 dark:border-slate-700/70">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleSpeak(message)}
+                            aria-label={
+                              isSpeaking
+                                ? 'Stop reading response aloud'
+                                : 'Read response aloud'
+                            }
+                            title={
+                              isSynthesisAvailable
+                                ? isSpeaking
+                                  ? 'Stop playback'
+                                  : 'Listen to response'
+                                : 'Voice playback not supported in this browser'
+                            }
+                            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
+                              isSpeaking
+                                ? 'bg-primary text-white hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500'
+                                : 'text-primary hover:bg-blue-100/80 dark:text-blue-400 dark:hover:bg-slate-700'
+                            } ${!isSynthesisAvailable ? 'opacity-60' : ''}`}
+                          >
+                            {isSpeaking ? (
+                              <>
+                                <Square size={10} fill="currentColor" />
+                                Stop
+                              </>
+                            ) : (
+                              <>
+                                <Volume2 size={12} />
+                                Listen
+                              </>
+                            )}
+                          </button>
+
+                          {isSpeaking && (
+                            <span
+                              aria-hidden="true"
+                              className="flex h-3.5 items-end gap-0.5"
+                            >
+                              {[0, 1, 2, 3].map((bar) => (
+                                <motion.span
+                                  key={bar}
+                                  animate={{
+                                    height: ['30%', '100%', '45%', '85%', '30%'],
+                                  }}
+                                  transition={{
+                                    duration: 0.9,
+                                    repeat: Infinity,
+                                    delay: bar * 0.14,
+                                    ease: 'easeInOut',
+                                  }}
+                                  className="w-0.5 rounded-full bg-primary dark:bg-blue-400"
+                                />
+                              ))}
+                            </span>
+                          )}
                         </div>
                       )}
                     </div>
@@ -749,6 +1092,89 @@ export function PortfolioAssistant({ onOpenChange }) {
               </div>
             )}
 
+            {/* Voice Status / Error Banner */}
+            <AnimatePresence mode="wait">
+              {voiceState !== 'idle' && (
+                <motion.div
+                  key="voice-active"
+                  role="status"
+                  aria-live="polite"
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={{ duration: 0.2 }}
+                  className="overflow-hidden border-t border-blue-200 bg-blue-50/90 dark:border-blue-900/70 dark:bg-blue-950/60"
+                >
+                  <div className="flex items-center justify-between gap-2 px-3.5 py-2 text-xs font-medium text-primary dark:text-blue-300">
+                    <div className="flex items-center gap-2">
+                      {voiceState === 'starting' ? (
+                        <>
+                          <Loader2 size={14} className="animate-spin" />
+                          <span>Starting microphone...</span>
+                        </>
+                      ) : (
+                        <>
+                          <span
+                            aria-hidden="true"
+                            className="flex h-3.5 items-end gap-0.5"
+                          >
+                            {[0, 1, 2].map((bar) => (
+                              <motion.span
+                                key={bar}
+                                animate={{
+                                  height: ['30%', '100%', '40%'],
+                                }}
+                                transition={{
+                                  duration: 0.7,
+                                  repeat: Infinity,
+                                  delay: bar * 0.15,
+                                  ease: 'easeInOut',
+                                }}
+                                className="w-0.5 rounded-full bg-red-500"
+                              />
+                            ))}
+                          </span>
+                          <span>Listening (English)… edit text before sending</span>
+                        </>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={stopListening}
+                      className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-primary shadow-sm transition hover:bg-primary hover:text-white dark:bg-slate-900 dark:text-blue-300 dark:hover:bg-blue-600 dark:hover:text-white"
+                    >
+                      Stop
+                    </button>
+                  </div>
+                </motion.div>
+              )}
+
+              {voiceState === 'idle' && voiceError && (
+                <motion.div
+                  key="voice-error"
+                  role="alert"
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={{ duration: 0.2 }}
+                  className="overflow-hidden border-t border-amber-200 bg-amber-50 dark:border-amber-800/70 dark:bg-amber-950/50"
+                >
+                  <div className="flex items-start gap-2 px-3.5 py-2 text-xs text-amber-800 dark:text-amber-200">
+                    <AlertCircle size={14} className="mt-0.5 shrink-0" />
+                    <span className="flex-1 leading-snug">{voiceError}</span>
+                    <button
+                      type="button"
+                      aria-label="Dismiss voice notice"
+                      onClick={() => setVoiceError('')}
+                      className="rounded p-0.5 transition hover:bg-amber-100 dark:hover:bg-amber-900/60"
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
             {/* Input Form */}
             <form
               onSubmit={handleSubmit}
@@ -762,12 +1188,69 @@ export function PortfolioAssistant({ onOpenChange }) {
                 id="vanshika-ai-input"
                 type="text"
                 value={inputValue}
-                onChange={(event) => setInputValue(event.target.value)}
-                placeholder="Ask about skills, projects, education..."
+                onChange={(event) => {
+                  setInputValue(event.target.value)
+                  if (voiceError) setVoiceError('')
+                }}
+                placeholder={
+                  voiceState === 'listening'
+                    ? 'Listening... speak now'
+                    : 'Ask or tap the mic to speak...'
+                }
                 maxLength={300}
                 autoComplete="off"
-                className="flex-1 rounded-full border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-primary focus:ring-2 focus:ring-blue-100 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:placeholder:text-slate-500 dark:focus:border-blue-500 dark:focus:ring-blue-950"
+                className="min-w-0 flex-1 rounded-full border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-primary focus:ring-2 focus:ring-blue-100 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:placeholder:text-slate-500 dark:focus:border-blue-500 dark:focus:ring-blue-950"
               />
+
+              <motion.button
+                type="button"
+                onClick={handleToggleListening}
+                aria-label={
+                  voiceState === 'listening'
+                    ? 'Stop voice input'
+                    : voiceState === 'starting'
+                      ? 'Starting microphone'
+                      : 'Start voice input'
+                }
+                aria-pressed={voiceState !== 'idle'}
+                title={
+                  !isSpeechRecognitionAvailable
+                    ? 'Voice input not supported in this browser'
+                    : voiceState === 'listening'
+                      ? 'Stop listening'
+                      : 'Speak your question (English)'
+                }
+                whileHover={{ scale: 1.05 }}
+                whileTap={{ scale: 0.94 }}
+                className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
+                  voiceState === 'listening'
+                    ? 'border-red-500 bg-red-500 text-white shadow-md shadow-red-200 dark:shadow-red-950/60'
+                    : voiceState === 'starting'
+                      ? 'border-primary bg-blue-50 text-primary dark:border-blue-500 dark:bg-blue-950 dark:text-blue-300'
+                      : isSpeechRecognitionAvailable
+                        ? 'border-blue-200 bg-blue-50 text-primary hover:border-primary hover:bg-blue-100 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-400 dark:hover:border-blue-500 dark:hover:bg-slate-700'
+                        : 'border-slate-200 bg-slate-100 text-slate-400 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-500'
+                }`}
+              >
+                {voiceState === 'listening' && (
+                  <motion.span
+                    aria-hidden="true"
+                    animate={{ scale: [1, 1.45, 1], opacity: [0.6, 0, 0.6] }}
+                    transition={{ duration: 1.2, repeat: Infinity }}
+                    className="pointer-events-none absolute inset-0 rounded-full border-2 border-red-400"
+                  />
+                )}
+                {voiceState === 'starting' ? (
+                  <Loader2 size={16} className="animate-spin" />
+                ) : voiceState === 'listening' ? (
+                  <Square size={13} fill="currentColor" />
+                ) : isSpeechRecognitionAvailable ? (
+                  <Mic size={17} />
+                ) : (
+                  <MicOff size={16} />
+                )}
+              </motion.button>
+
               <motion.button
                 type="submit"
                 disabled={!inputValue.trim()}
